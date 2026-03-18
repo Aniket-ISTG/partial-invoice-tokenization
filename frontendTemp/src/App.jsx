@@ -18,6 +18,7 @@ function App() {
         <Route path="/home" element={<Home />} />
         <Route path="/marketplace" element={<MarketPlace />} />
         <Route path="/tokenize" element={<TokenizeInvoice />} />
+        <Route path="/invoice/:invoicePda/buy" element={<BuyInvoice />} />
         <Route path="/invoice/:id/buy" element={<BuyInvoice />} />
         <Route path="/invoice/:id" element={<InvoiceDetails />} />
         <Route path="/profile" element={<Profile />} />

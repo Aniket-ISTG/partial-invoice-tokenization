@@ -1,37 +1,75 @@
-import { useState, useContext } from "react";
+import { useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { useWallet } from "@solana/wallet-adapter-react";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import * as spl from "@solana/spl-token";
+import { PublicKey } from "@solana/web3.js";
 import { useInvoice } from "../hooks/useInvoice";
-import { InvoiceContext } from "../context/InvoiceContext";
+import { useFetchInvoices } from "../hooks/useFetchInvoices";
 import AppShell from "../components/layout/AppShell";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Input from "../components/ui/Input";
 import Alert from "../components/ui/Alert";
 
+// ✅ USDC Mint on Solana Devnet
+const USDC_MINT = new PublicKey(
+  "EPjFWdd5Au17zBozp7TVM5wHMHgVnFHmzqtHXdLgS1tE"
+);
+
 export default function BuyInvoice() {
-  const { id } = useParams();
+  const params = useParams();
+  const invoicePdaParam = params.invoicePda || params.id;
   const navigate = useNavigate();
+  const { connection } = useConnection();
   const { publicKey, connected } = useWallet();
-  const { invoices } = useContext(InvoiceContext);
+  const { invoices, loading: invoicesLoading, error: invoicesError } =
+    useFetchInvoices();
   const { buyTokens, loading, error } = useInvoice();
 
-  const rawInvoice = invoices.find(
-    (inv) => inv.invoicePda === id || inv.invoicePda === decodeURIComponent(id) || inv.InvoiceAddress === id
-  );
-  const invoice = rawInvoice
-    ? {
-        invoicePda: rawInvoice.invoicePda || rawInvoice.InvoiceAddress,
-        tokenMint: rawInvoice.tokenMint,
-        totalAmount: rawInvoice.totalAmount ?? rawInvoice.invoiceAmount ?? 0,
-        tokenizedAmount: rawInvoice.tokenizedAmount ?? 0,
-        tokensSold: rawInvoice.tokensSold ?? 0,
-        discountPercentage: rawInvoice.discountPercentage ?? rawInvoice.discount ?? 0,
-      }
-    : null;
+  const invoice = useMemo(() => {
+    if (!invoicePdaParam) return null;
+    const pda = decodeURIComponent(invoicePdaParam);
+    return invoices.find((inv) => inv.invoicePda === pda) || null;
+  }, [invoices, invoicePdaParam]);
+
   const [tokenAmount, setTokenAmount] = useState("");
   const [success, setSuccess] = useState(false);
   const [result, setResult] = useState(null);
+  const [ownedBalance, setOwnedBalance] = useState(null);
+
+  const walletPkStr = publicKey?.toString() || "";
+
+  if (invoicesLoading) {
+    return (
+      <AppShell>
+        <div className="mx-auto max-w-xl py-16">
+          <Card className="p-8 text-center">
+            <div className="text-white font-semibold">Loading invoice…</div>
+            <div className="mt-1 text-sm text-slate-300/80">
+              Fetching invoices from devnet.
+            </div>
+          </Card>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (invoicesError) {
+    return (
+      <AppShell>
+        <div className="mx-auto max-w-xl py-16">
+          <Alert variant="danger" title="Couldn't load invoices">
+            {invoicesError}
+          </Alert>
+          <div className="mt-4">
+            <Button variant="secondary" onClick={() => navigate("/marketplace")}>
+              Back to Marketplace
+            </Button>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
 
   if (!invoice) {
     return (
@@ -42,7 +80,7 @@ export default function BuyInvoice() {
               Invoice not found
             </div>
             <div className="mt-1 text-sm text-slate-300/80">
-              This page uses invoices from local UI context. Try returning to the marketplace.
+              This invoice PDA isn't in the current marketplace fetch. Try returning to the marketplace.
             </div>
             <div className="mt-6">
               <Button onClick={() => navigate("/marketplace")}>
@@ -55,23 +93,20 @@ export default function BuyInvoice() {
     );
   }
 
-  // Calculate correctly
-  const tokens = parseFloat(tokenAmount || 0);
-  
-  // Token Price = (100 - discount%) / 100
-  const tokenPrice = (100 - invoice.discountPercentage) / 100;
-  
-  // Cost = tokens × tokenPrice
+  const tokens = Number(tokenAmount || 0);
+  const tokenPrice =
+    typeof invoice.discount === "number"
+      ? (100 - invoice.discount) / 100
+      : Number(invoice.tokenPrice || 0);
+
   const totalPrice = tokens * tokenPrice;
-  
-  // Payout = (tokens / tokenizedAmount) × totalAmount
   const payout =
     tokens > 0
       ? (tokens / invoice.tokenizedAmount) * invoice.totalAmount
       : 0;
-  
   const profit = payout - totalPrice;
-  const tokensAvailable = invoice.tokenizedAmount - invoice.tokensSold;
+  const tokensAvailable = invoice.tokensAvailable ?? 0;
+
 
   const handleBuy = async () => {
     if (!connected) {
@@ -79,12 +114,13 @@ export default function BuyInvoice() {
       return;
     }
 
-    if (!tokenAmount || tokenAmount <= 0) {
+
+    if (!tokenAmount || Number(tokenAmount) <= 0) {
       alert("Please enter a valid amount");
       return;
     }
 
-    if (parseFloat(tokenAmount) > tokensAvailable) {
+    if (Number(tokenAmount) > tokensAvailable) {
       alert("Not enough tokens available");
       return;
     }
@@ -92,14 +128,25 @@ export default function BuyInvoice() {
     const response = await buyTokens(
       invoice.invoicePda,
       invoice.tokenMint,
-      parseFloat(tokenAmount)
+      Number(tokenAmount)
     );
 
     if (response.success) {
+      try {
+        const ata = await spl.getAssociatedTokenAddress(
+          new PublicKey(invoice.tokenMint),
+          publicKey
+        );
+        const bal = await connection.getTokenAccountBalance(ata, "confirmed");
+        setOwnedBalance(bal?.value?.uiAmount ?? null);
+      } catch {
+        setOwnedBalance(null);
+      }
+
       setSuccess(true);
       setResult({
         ...response,
-        tokensPurchased: parseFloat(tokenAmount),
+        tokensPurchased: Number(tokenAmount),
         amountPaid: totalPrice,
         payout: payout,
       });
@@ -115,7 +162,7 @@ export default function BuyInvoice() {
         <div className="mx-auto max-w-xl py-10">
           <Card className="p-8 text-center">
             <h2 className="text-2xl font-bold text-emerald-300">
-              Purchase complete
+              ✅ Purchase complete
             </h2>
             <p className="mt-1 text-sm text-slate-300/80">
               Tokens were minted to your wallet and payment was sent to the MSME.
@@ -129,7 +176,7 @@ export default function BuyInvoice() {
                     href={`https://explorer.solana.com/tx/${result.transactionId}?cluster=devnet`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="mt-1 block break-all font-mono text-xs text-[var(--accent)]/90 hover:text-[var(--accent)]"
+                    className="mt-1 block break-all font-mono text-xs text-cyan-400 hover:text-cyan-300"
                   >
                     {result.transactionId}
                   </a>
@@ -146,6 +193,21 @@ export default function BuyInvoice() {
                     <div className="text-slate-400">Token mint</div>
                     <div className="mt-0.5 break-all font-mono text-xs text-cyan-200/90">
                       {invoice.tokenMint}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <div className="text-slate-400">Owned balance (wallet)</div>
+                    <div className="mt-0.5 font-semibold text-white">
+                      {ownedBalance === null ? "—" : ownedBalance.toLocaleString("en-IN")}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-slate-400">Available after</div>
+                    <div className="mt-0.5 font-semibold text-emerald-300">
+                      {(tokensAvailable - Number(result.tokensPurchased || 0)).toLocaleString("en-IN")}
                     </div>
                   </div>
                 </div>
@@ -214,9 +276,10 @@ export default function BuyInvoice() {
             title="Wallet not connected"
             className="mb-4"
           >
-            Connect a wallet (with devnet USDC) to buy tokens.
+            Connect a wallet (with devnet payment tokens) to buy tokens.
           </Alert>
         )}
+
 
         {error && (
           <Alert variant="danger" title="Purchase error" className="mb-4">
@@ -253,14 +316,14 @@ export default function BuyInvoice() {
               <div className="border-t border-white/10 pt-3">
                 <div className="flex justify-between">
                   <span className="text-slate-400">Discount</span>
-                  <span className="font-semibold text-[var(--accent)]">
-                    {invoice.discountPercentage}%
+                  <span className="font-semibold text-cyan-400">
+                    {invoice.discount}%
                   </span>
                 </div>
                 <div className="mt-2 flex justify-between">
                   <span className="text-slate-400">Token price</span>
                   <span className="font-semibold text-white">
-                    {tokenPrice.toFixed(2)}
+                    ₹{tokenPrice.toFixed(2)}
                   </span>
                 </div>
               </div>
@@ -331,7 +394,14 @@ export default function BuyInvoice() {
                 variant="success"
                 className="w-1/2"
                 onClick={handleBuy}
-                disabled={loading || !connected || !tokenAmount}
+                disabled={
+                  loading ||
+                  !connected ||
+                  !tokenAmount ||
+                  Number(tokenAmount) <= 0 ||
+                  Number(tokenAmount) > tokensAvailable ||
+                  invoice.isSettled
+                }
               >
                 {loading ? "Processing…" : "Buy tokens"}
               </Button>
@@ -339,7 +409,7 @@ export default function BuyInvoice() {
 
             {connected && (
               <div className="mt-4 text-xs text-slate-300/70">
-                Connected: {publicKey?.toString().slice(0, 8)}…
+                ✅ Connected: {publicKey?.toString().slice(0, 8)}…
               </div>
             )}
           </Card>

@@ -24,7 +24,10 @@ export default function Navbar() {
         </button>
 
         <nav className="flex items-center gap-2 sm:gap-3">
-          <div className="hidden md:block">
+          <div className="hidden md:flex items-center gap-4">
+            <div className="text-sm font-medium text-emerald-300 bg-emerald-900/30 px-3 py-1.5 rounded-lg border border-emerald-500/20">
+              Collateral invested: ₹0
+            </div>
             <WalletConnect />
           </div>
 

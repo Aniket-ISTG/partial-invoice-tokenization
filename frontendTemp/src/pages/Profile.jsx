@@ -33,6 +33,15 @@ export default function Profile() {
               demo@gmail.com
             </div>
           </div>
+
+          <div className="border-t border-white/10 pt-4">
+            <div className="text-xs uppercase tracking-wider text-slate-400">
+              Collateral invested
+            </div>
+            <div className="mt-1 text-lg font-semibold text-emerald-300">
+              ₹0
+            </div>
+          </div>
         </div>
       </Card>
     </AppShell>

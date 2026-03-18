@@ -1,6 +1,11 @@
 import React from "react";
+import { useNavigate } from "react-router-dom";
+import { useWallet } from "@solana/wallet-adapter-react";
 
 export default function InvoiceCard({ invoice, onDetails, onBuy }) {
+  const navigate = useNavigate();
+  const { publicKey } = useWallet();
+
   const formatDate = (timestamp) => {
     return new Date(timestamp * 1000).toLocaleDateString();
   };
@@ -112,20 +117,12 @@ export default function InvoiceCard({ invoice, onDetails, onBuy }) {
         >
           Details
         </button>
-        {!invoice.isSettled && invoice.tokensAvailable > 0 && !invoice.isOwner && (
+        {!invoice.isSettled && invoice.tokensAvailable > 0 && (
           <button
             onClick={onBuy}
             className="flex-1 px-3 py-2 text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white rounded transition-colors"
           >
             Buy Tokens
-          </button>
-        )}
-        {invoice.isOwner && !invoice.isSettled && (
-          <button
-            disabled
-            className="flex-1 px-3 py-2 text-sm font-medium bg-slate-600/50 text-slate-400 rounded cursor-not-allowed"
-          >
-            Your Invoice
           </button>
         )}
       </div>
